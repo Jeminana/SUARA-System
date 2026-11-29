@@ -101,6 +101,11 @@ and deleted afterward.
 
 Do not commit private participant recordings to GitHub.
 
+## Redesign options
+
+A redesign of this interface with live microphone recording, running the same mock
+pipeline, is in [redesigns/](redesigns/README.md).
+
 ## Scope
 
 T13 implements the minimal local interface only.
