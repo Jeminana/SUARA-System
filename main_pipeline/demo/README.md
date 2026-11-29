@@ -103,8 +103,8 @@ Do not commit private participant recordings to GitHub.
 
 ## Redesign options
 
-Two alternative designs of this interface, running the same mock pipeline, are in
-[redesigns/](redesigns/README.md).
+A redesign of this interface with live microphone recording, running the same mock
+pipeline, is in [redesigns/](redesigns/README.md).
 
 ## Scope
 

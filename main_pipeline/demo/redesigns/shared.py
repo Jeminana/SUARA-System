@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import base64
 import html
+import io
 import math
 import tempfile
+import wave
 from dataclasses import dataclass
 from pathlib import Path
 from functools import lru_cache
@@ -88,6 +90,15 @@ class Analysis:
     @property
     def recommended(self) -> list[Song]:
         return [s for s in self.songs if s.rank is not None]
+
+
+def wav_seconds(audio: bytes) -> float | None:
+    """Length of a WAV recording in seconds, or None when the header cannot be read."""
+    try:
+        with wave.open(io.BytesIO(audio)) as clip:
+            return clip.getnframes() / clip.getframerate()
+    except (wave.Error, EOFError, ZeroDivisionError):
+        return None
 
 
 def catalog_songs() -> list[Song]:
@@ -171,7 +182,7 @@ class DialTheme:
     display_style: str = "normal"
 
 
-DIAL_LAYOUTS = {"wide": (1200, 40, 1160), "medium": (640, 26, 614), "compact": (440, 22, 418)}
+DIAL_LAYOUTS = {"medium": (640, 26, 614), "compact": (440, 22, 418)}   # viewBox width, scale ends
 DIAL_H = 300
 
 
@@ -192,7 +203,7 @@ def dial_svg(songs: list[Song], analysis: Analysis | None, layout: str, theme: D
     scale = Scale.around(songs, voice)
     x = lambda hz: left + scale.pos(hz) * (right - left)
     rows = sorted((s for s in songs if s.has_range), key=lambda s: s.song_id)
-    label_size = {"compact": 19, "medium": 17, "wide": 15}[layout]
+    label_size = {"compact": 19, "medium": 17}[layout]
     disp = f'font-family="{t.display}" font-weight="{t.display_weight}" font-style="{t.display_style}"'
     gid = layout[0]
     parts = [f'<svg class="{layout}" viewBox="0 0 {width} {DIAL_H}" role="img" aria-label="{esc(dial_label(rows, voice))}">',
@@ -222,8 +233,7 @@ def dial_svg(songs: list[Song], analysis: Analysis | None, layout: str, theme: D
             parts.append(f'<text x="{x1 + 10:.1f}" y="{y + 5}" font-family="{t.text}" font-weight="{t.text_weight}" '
                          f'font-size="{label_size}" fill="{ink}">{esc(song.code)}  {esc(song.name)}</text>')
     if not rows:   # the mock catalog carries no melody ranges, so nothing can be placed
-        lines = (("The demo songs have no melody range, so no station is placed on the dial",) if layout == "wide"
-                 else ("The demo songs have no melody range,", "so no station is placed on the dial"))
+        lines = ("The demo songs have no melody range,", "so no station is placed on the dial")
         for k, line in enumerate(lines):
             parts.append(f'<text x="{(left + right) / 2:.1f}" y="{132 + k * 26}" text-anchor="middle" font-family="{t.text}" '
                          f'font-weight="{t.text_weight}" font-size="{label_size + 2}" fill="{t.hz_ink}" paint-order="stroke" '

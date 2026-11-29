@@ -52,6 +52,10 @@ class DemoSharedTests(SyntheticTestCase):
         empty = shared.dial_svg(shared.catalog_songs(), None, 'medium', theme)
         self.assertIn('NO SIGNAL', empty)
 
+    def test_wav_seconds_reads_recording_length(self):
+        self.assertAlmostEqual(shared.wav_seconds(self.wav(duration=1.5).read_bytes()), 1.5, places=3)
+        self.assertIsNone(shared.wav_seconds(b'not a wav file'))
+
     def test_fonts_are_inlined(self):
         css = shared.font_css(('Test', 'jost-var.woff2', '400 500', 'normal'))
         self.assertIn('data:font/woff2;base64,', css)
