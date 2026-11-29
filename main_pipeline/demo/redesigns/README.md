@@ -1,7 +1,7 @@
 # SUARA demo redesigns
 
 Two alternative designs for the T13 demo interface (`../app.py`), made for the T11 examiner
-demonstration. Both run exactly what `app.py` runs; only the design differs.
+demonstration. Both run the same mock pipeline as `app.py`.
 
 | App | Direction | What it draws |
 | --- | --- | --- |
@@ -22,6 +22,13 @@ main_pipeline/.venv/bin/python -m streamlit run main_pipeline/demo/redesigns/vin
 ```
 
 On Windows use `main_pipeline/.venv/Scripts/python.exe`.
+
+## Compare a recommended song in Suara Records
+
+Upload a PCM WAV, choose how many tracks to list, and click
+**Drop the needle**. Use **Compare a recommended song** beneath the dial. Inside the dial,
+lavender shows the voice range, rose shows the song melody range, and gold shows the shared pitches.
+The mock catalog has no melody ranges, so it displays “Song melody range unavailable.”
 
 ## What they run
 

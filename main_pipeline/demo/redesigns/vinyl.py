@@ -11,7 +11,7 @@ import re
 import streamlit as st
 
 import shared
-from shared import Analysis, Scale, Song, esc
+from shared import Analysis, Song, esc
 from suara.contracts import PipelineError
 
 st.set_page_config(page_title="Suara", page_icon="💿", layout="wide")
@@ -148,6 +148,13 @@ html, body, .stApp { background: var(--deep) !important; color: var(--cream); }
   .sr-fit { grid-column: 2; text-align: left; }
   .stApp .sr-side h2 { margin-top: 1.6rem; }
 }
+.stApp { --sr-song-range: #e2a2af; --sr-overlap-range: #d9bd8d; }
+.sr-legend { display: flex; flex-wrap: wrap; gap: .35rem 1rem; color: var(--cream); font: .85rem 'Sleeve', sans-serif; }
+.sr-legend span { display: inline-flex; align-items: center; gap: .35rem; }
+.sr-legend i { width: .8em; height: .8em; border-radius: 2px; }
+.sr-legend .voice { background: var(--lavender); }
+.sr-legend .song { background: var(--sr-song-range); }
+.sr-legend .overlap { background: var(--sr-overlap-range); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 """
 
@@ -156,22 +163,32 @@ LOGO = shared.DialTheme(glass=("#fffaf4", "#fbf0e4", "#ead3bd"), ink="#3a0a13", 
                         display="Label", display_weight=600, text="Sleeve", text_weight=500)
 
 
-def dial(songs: list[Song], analysis: Analysis | None) -> str:
-    svgs = "".join(shared.dial_svg(songs, analysis, layout, LOGO, "sr-needle") for layout in ("medium", "compact"))
+def dial(songs: list[Song], analysis: Analysis | None, selected_song: Song | None = None) -> str:
+    svgs = "".join(shared.dial_svg(songs, analysis, layout, LOGO, "sr-needle", selected_song=selected_song)
+                   for layout in ("medium", "compact"))
     if analysis and analysis.voice:
         caption = ("<b>Mock pitch:</b> the lavender band and needle are a fixed demo range and median, not measured "
                    "from your recording." if not analysis.pitch_measured else
                    f"The lavender band is the range you sang; the needle marks your typical note.")
     else:
-        caption = "Drop the needle on a recording to light up your range."
-    return f'<div class="sr-dial">{svgs}</div><p class="sr-caption">{caption}</p>'
+        caption = ("No sung pitch was detected in this recording." if analysis else
+                   "Drop the needle on a recording to light up your range.")
+    legend = ""
+    if selected_song:
+        legend = ('<div class="sr-legend" role="group" aria-label="Pitch dial legend">'
+                  '<span><i class="voice" aria-hidden="true"></i>Voice Range</span>'
+                  '<span><i class="song" aria-hidden="true"></i>Song Range</span>'
+                  '<span><i class="overlap" aria-hidden="true"></i>Overlap</span></div>')
+        caption += " Overlap shows the pitches both ranges share."
+    return f'<div class="sr-dial">{svgs}</div>{legend}<p class="sr-caption">{caption}</p>'
 
 
 def sleeve(analysis: Analysis) -> str:
     voice = analysis.voice
     if not analysis.recommended:
-        return ('<div class="sr-alert"><h3>The needle found no melody</h3><p>The recording had no sung pitch, so no track '
-                'can be matched. Sing a few seconds of steady notes and drop the needle again.</p></div>')
+        message = ("No sung pitch was detected. Sing a few seconds of steady notes and drop the needle again."
+                   if voice is None else "No tracks were recommended for this recording.")
+        return f'<div class="sr-alert"><h3>No tracks to list</h3><p>{message}</p></div>'
     tracks = "".join(
         f'<li class="sr-track"><span class="no">{s.rank}</span><div><h3>{esc(s.name)}<small>{esc(s.code)} · {esc(s.span)}</small></h3>'
         f'<p>{esc(s.reason or s.artist)}</p></div><div class="sr-fit"><b>{s.score:.2f}</b>'
@@ -228,6 +245,7 @@ with side:
 if audio is None:
     st.session_state.pop("sr", None)
 elif play:
+    st.session_state.pop("sr_comparison_song", None)
     try:
         with st.spinner("Pressing…"):
             st.session_state["sr"] = shared.analyze(audio.getvalue(), count)
@@ -237,7 +255,17 @@ elif play:
 state = st.session_state.get("sr")
 analysis = state if isinstance(state, Analysis) else None
 with disc:
-    st.markdown(dial(analysis.songs if analysis else shared.catalog_songs(), analysis), unsafe_allow_html=True)
+    dial_slot = st.empty()
+    selected_song = None
+    if analysis and analysis.recommended:
+        recommended = {song.song_id: song for song in analysis.recommended}
+        selected = st.selectbox(
+            "Compare a recommended song", list(recommended), key="sr_comparison_song",
+            format_func=lambda song_id: f"{recommended[song_id].rank}. {recommended[song_id].name}",
+        )
+        selected_song = recommended[selected]
+    dial_slot.markdown(dial(analysis.songs if analysis else shared.catalog_songs(), analysis, selected_song),
+                       unsafe_allow_html=True)
 
 if analysis:
     st.markdown(sleeve(analysis), unsafe_allow_html=True)
