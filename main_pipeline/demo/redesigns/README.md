@@ -8,9 +8,9 @@ voice differ.
   the recording is analysed automatically. A WAV upload is still available behind
   "or upload a WAV instead"; whichever input you used last is the one analysed.
 - **A tuning dial in the logo's colours** shows the range the pipeline reports as a lavender band
-  on a pitch scale, and the needle sweeps to the median note. Songs with a melody range would be
-  drawn on the dial as stations; the demo's fictional songs have no melody range, so the dial says
-  so and the songs are listed below it.
+  on a pitch scale, and the needle sweeps to the median note. Choose a recommended song below the
+  dial. When its melody range is available, the dial draws it in rose and highlights shared pitches
+  in muted gold. The fictional demo tracks show “Song melody range unavailable.”
 - **A sleeve tracklist** lists the ranked songs with their fixed demo scores, with liner notes
   for the voice profile.
 - **A singing guide** beside the recorder: quiet room and mic close, glide like a siren from the

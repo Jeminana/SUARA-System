@@ -142,6 +142,14 @@ html, body, .stApp { background: var(--deep) !important; color: var(--cream); }
 @keyframes sr-sweep { from { transform: translateX(var(--from)); } to { transform: none; } }
 .stApp .sr-caption { color: var(--on-deep-2); font-size: 1.02rem; line-height: 1.45; margin: .9rem 0 0; min-height: 2.9em; }
 .sr-caption b { color: var(--lavender); font-weight: 500; }
+.stApp { --sr-song-range: #e2a2af; --sr-overlap-range: #d9bd8d; }
+.sr-legend { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin-top: .65rem;
+  color: var(--cream); font: .85rem 'Sleeve', sans-serif; }
+.sr-legend span { display: inline-flex; align-items: center; gap: .35rem; }
+.sr-legend i { width: .8em; height: .8em; border-radius: 2px; }
+.sr-legend .voice { background: var(--lavender); }
+.sr-legend .song { background: var(--sr-song-range); }
+.sr-legend .overlap { background: var(--sr-overlap-range); }
 
 .stApp .sr-side h2 { font-family: 'Label', Georgia, serif; font-weight: 600; font-size: 2.6rem; line-height: 1.05;
   color: var(--cream); margin: 1.6rem 0 .8rem; }
@@ -299,20 +307,31 @@ def scroll_to_tracklist(key: str) -> str:
 }})();</script>"""
 
 
-def dial(songs: list[Song], analysis: Analysis | None) -> str:
-    svgs = "".join(shared.dial_svg(songs, analysis, layout, LOGO, "sr-needle") for layout in ("medium", "compact"))
+def dial(songs: list[Song], analysis: Analysis | None, selected_song: Song | None = None) -> str:
+    svgs = "".join(shared.dial_svg(songs, analysis, layout, LOGO, "sr-needle", selected_song=selected_song)
+                   for layout in ("medium", "compact"))
     if analysis and analysis.voice:
         caption = ("<b>Mock pitch:</b> the lavender band and needle are a fixed demo range and median, not measured "
                    "from your recording." if not analysis.pitch_measured else
                    f"The lavender band is the range you sang; the needle marks your typical note.")
     else:
         caption = "Low notes on the left, high notes on the right. Sing to light up your range."
-    return f'<div class="sr-dial">{svgs}</div><p class="sr-caption">{caption}</p>'
+    legend = ""
+    if selected_song:
+        legend = ('<div class="sr-legend" role="group" aria-label="Pitch dial legend">'
+                  '<span><i class="voice" aria-hidden="true"></i>Voice Range</span>'
+                  '<span><i class="song" aria-hidden="true"></i>Song Range</span>'
+                  '<span><i class="overlap" aria-hidden="true"></i>Overlap</span></div>')
+        caption += " Overlap shows the pitches both ranges share."
+    return f'<div class="sr-dial">{svgs}</div>{legend}<p class="sr-caption">{caption}</p>'
 
 
 def sleeve(analysis: Analysis) -> str:
     voice = analysis.voice
     if not analysis.recommended:
+        if voice:
+            return ('<div class="sr-alert"><h3>No tracks to compare</h3>'
+                    '<p>No songs were recommended for this recording.</p></div>')
         return ('<div class="sr-alert"><h3>The needle found no melody</h3><p>The recording had no sung pitch, so no track '
                 'can be matched. Sing a few seconds of steady notes and drop the needle again.</p></div>')
     tracks = "".join(
@@ -392,6 +411,7 @@ else:
     # Analyse automatically, once per new recording or upload.
     key = hashlib.sha256(data).hexdigest()
     if st.session_state.get("sr_key") != key:
+        st.session_state.pop("sr_comparison_song", None)
         n = 1 - st.session_state.get("sr_n", 0)
         state_slot.markdown(deck_state(n, stage=True), unsafe_allow_html=True)   # centre stage while analysing
         try:
@@ -410,7 +430,17 @@ played = st.session_state.get("sr_key") if analysis and analysis.recommended els
 # Switch the marker before the result pieces are drawn, so they start hidden until the page returns.
 state_slot.markdown(deck_state(st.session_state.get("sr_n", 0), played=bool(played)), unsafe_allow_html=True)
 with disc:
-    st.markdown(dial(analysis.songs if analysis else shared.catalog_songs(), analysis), unsafe_allow_html=True)
+    dial_slot = st.empty()
+    selected_song = None
+    if analysis and analysis.recommended:
+        recommended = {song.song_id: song for song in analysis.recommended}
+        selected = st.selectbox(
+            "Compare a recommended song", list(recommended), key="sr_comparison_song",
+            format_func=lambda song_id: f"{recommended[song_id].rank}. {recommended[song_id].name}",
+        )
+        selected_song = recommended[selected]
+    dial_slot.markdown(dial(analysis.songs if analysis else shared.catalog_songs(), analysis, selected_song),
+                       unsafe_allow_html=True)
 if analysis:
     st.markdown(sleeve(analysis), unsafe_allow_html=True)
     if played:
