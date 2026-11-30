@@ -1,9 +1,4 @@
-"""Shared analysis and view data for the demo redesigns; each design only draws.
-
-The analysis is exactly the original demo's: the mock pipeline with its synthetic pitch and
-timbre, the fictional mock catalog and the fixed-score mock ranking. Nothing here is measured
-from the recording except preprocessing, and every design says so.
-"""
+"""Pipeline integration and shared view data for the demo redesigns."""
 from __future__ import annotations
 
 import base64
@@ -15,7 +10,9 @@ import wave
 from dataclasses import dataclass
 from pathlib import Path
 from functools import lru_cache
+from collections.abc import Callable, Sequence
 
+from suara.contracts import PipelineResult, SongFeatures
 from suara.mocks.catalog import mock_song_catalog
 from suara.pipeline import run_pipeline
 from suara.recommender import hz_to_midi, note_name
@@ -101,21 +98,27 @@ def wav_seconds(audio: bytes) -> float | None:
         return None
 
 
-def catalog_songs() -> list[Song]:
+def catalog_songs(catalog: Sequence[SongFeatures] | None = None) -> list[Song]:
     return [Song(s.song_id, s.title, s.artist, s.melody_min_pitch_hz, s.melody_max_pitch_hz)
-            for s in mock_song_catalog()]
+            for s in (mock_song_catalog() if catalog is None else catalog)]
 
 
 def analyze(audio: bytes, top_k: int) -> Analysis:
     """Run the original demo's mock pipeline on uploaded WAV bytes; raises PipelineError."""
+    catalog = mock_song_catalog()
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
         handle.write(audio)
         path = Path(handle.name)
     try:
-        result = run_pipeline(path, mode="mock", top_k=top_k)
+        result = run_pipeline(path, mode="mock", top_k=top_k, song_catalog=catalog)
     finally:
         path.unlink(missing_ok=True)
 
+    return analysis_from_result(result, catalog)
+
+
+def analysis_from_result(result: PipelineResult, catalog: Sequence[SongFeatures]) -> Analysis:
+    """Join the pipeline output to the catalog that supplied its recommendations."""
     pitch = result.voice_profile.pitch
     voice = None if pitch.voiced_ratio == 0 else Voice(pitch.min_pitch_hz, pitch.max_pitch_hz,
                                                        pitch.median_pitch_hz, pitch.voiced_ratio)
@@ -124,13 +127,21 @@ def analyze(audio: bytes, top_k: int) -> Analysis:
     ranked = {rec.song_id: (rank, rec.score, None if shared_note else rec.explanation)
               for rank, rec in enumerate(result.recommendations, 1)}
     songs = [Song(s.song_id, s.title, s.artist, s.low_hz, s.high_hz, *ranked.get(s.song_id, (None, None, None)))
-             for s in catalog_songs()]
+             for s in catalog_songs(catalog)]
     songs.sort(key=lambda s: (s.rank is None, s.rank or 0, s.song_id))
     timbre = result.voice_profile.timbre
     return Analysis(voice=voice, songs=songs, caveat=shared_note, pitch_measured=pitch.mode == "real",
                     timbre_measured=timbre.mode == "real", centroid_hz=timbre.spectral_centroid_mean_hz,
                     mfcc=list(timbre.mfcc_mean), warnings=list(result.voice_profile.warnings),
                     seconds=result.processing_time_s)
+
+
+def range_overlap(voice: Voice | None, song: Song) -> tuple[float, float] | None:
+    if voice is None or song.low_hz is None or song.high_hz is None:
+        return None
+    low = max(voice.low_hz, song.low_hz)
+    high = min(voice.high_hz, song.high_hz)
+    return (low, high) if low <= high else None
 
 
 @dataclass(frozen=True)
@@ -193,7 +204,7 @@ def dial_label(songs: list[Song], voice: Voice | None) -> str:
 
 
 def dial_svg(songs: list[Song], analysis: Analysis | None, layout: str, theme: DialTheme,
-             needle_class: str = "dial-needle") -> str:
+             needle_class: str = "dial-needle", *, selected_song: Song | None = None) -> str:
     """The tuning dial: a Hz scale, the singer's range as a lit band, the needle on the median note,
     and every song that has a melody range as a station. Returns one <svg class="{layout}">."""
     width, left, right = DIAL_LAYOUTS[layout]
@@ -206,20 +217,27 @@ def dial_svg(songs: list[Song], analysis: Analysis | None, layout: str, theme: D
     label_size = {"compact": 19, "medium": 17}[layout]
     disp = f'font-family="{t.display}" font-weight="{t.display_weight}" font-style="{t.display_style}"'
     gid = layout[0]
-    parts = [f'<svg class="{layout}" viewBox="0 0 {width} {DIAL_H}" role="img" aria-label="{esc(dial_label(rows, voice))}">',
+    bands, labels = (_comparison_layers(selected_song, voice, x, t)
+                     if selected_song else ([], []))
+    description = (f"Tuning dial. {'Mock pitch. ' if analysis and not analysis.pitch_measured else ''}"
+                   + " ".join(label for _, label in labels)
+                   + (f" Median pitch {voice.median_note}, {voice.median_hz:.2f} Hz." if voice else "")
+                   if selected_song else dial_label(rows, voice))
+    parts = [f'<svg class="{layout}" viewBox="0 0 {width} {DIAL_H}" role="img" aria-label="{esc(description)}">',
              f'<defs><radialGradient id="glass-{gid}" cx="50%" cy="45%" r="75%">'
              f'<stop offset="0" stop-color="{t.glass[0]}"/><stop offset=".6" stop-color="{t.glass[1]}"/>'
              f'<stop offset="1" stop-color="{t.glass[2]}"/></radialGradient>'
              f'<filter id="bloom-{gid}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="9"/></filter>'
              '</defs>',
              f'<rect width="{width}" height="{DIAL_H}" fill="url(#glass-{gid})"/>']
-    if voice:
+    parts.extend(bands)
+    if voice and selected_song is None:
         x0, x1 = x(voice.low_hz), x(voice.high_hz)
         parts += [f'<rect x="{x0:.1f}" y="14" width="{x1 - x0:.1f}" height="216" fill="{t.band_glow}" opacity=".75" filter="url(#bloom-{gid})"/>',
                   f'<rect x="{x0:.1f}" y="14" width="{x1 - x0:.1f}" height="216" fill="{t.band_fill}" opacity=".55"/>',
                   f'<text x="{x0 + 8:.1f}" y="34" {disp} font-size="{label_size + 2}" letter-spacing=".5" fill="{t.label}">'
                   f'YOUR BAND {esc(voice.span)}{"" if compact else f"  ·  {voice.low_hz:.0f}–{voice.high_hz:.0f} Hz"}</text>']
-    for i, song in enumerate(rows):
+    for i, song in enumerate(rows if selected_song is None else []):
         y = 70 + i * 30
         x0, x1 = x(song.low_hz), x(song.high_hz)
         ink = t.ink if (analysis is None or song.rank is not None) else t.ink_dim
@@ -232,7 +250,7 @@ def dial_svg(songs: list[Song], analysis: Analysis | None, layout: str, theme: D
         else:
             parts.append(f'<text x="{x1 + 10:.1f}" y="{y + 5}" font-family="{t.text}" font-weight="{t.text_weight}" '
                          f'font-size="{label_size}" fill="{ink}">{esc(song.code)}  {esc(song.name)}</text>')
-    if not rows:   # the mock catalog carries no melody ranges, so nothing can be placed
+    if not rows and selected_song is None:
         lines = ("The demo songs have no melody range,", "so no station is placed on the dial")
         for k, line in enumerate(lines):
             parts.append(f'<text x="{(left + right) / 2:.1f}" y="{132 + k * 26}" text-anchor="middle" font-family="{t.text}" '
@@ -246,7 +264,7 @@ def dial_svg(songs: list[Song], analysis: Analysis | None, layout: str, theme: D
         sx = left + pos * (right - left)
         parts += [f'<line x1="{sx:.1f}" y1="222" x2="{sx:.1f}" y2="250" stroke="{t.ink}" stroke-width="2.4"/>',
                   f'<text x="{sx:.1f}" y="276" text-anchor="middle" {disp} font-size="24" fill="{t.ink}">{name}</text>']
-        if not compact:
+        if not compact or selected_song is not None:
             parts.append(f'<text x="{sx:.1f}" y="294" text-anchor="middle" font-family="{t.text}" font-weight="500" '
                          f'font-size="13" fill="{t.hz_ink}">{hz:.0f} Hz</text>')
     if voice:
@@ -262,8 +280,48 @@ def dial_svg(songs: list[Song], analysis: Analysis | None, layout: str, theme: D
                   f'<rect x="{left - 1}" y="2" width="14" height="12" rx="3" fill="{t.needle}"/>',
                   f'<text x="{left + 20}" y="34" {disp} font-size="{label_size + 2}" letter-spacing=".5" fill="{t.label}">'
                   f'{"NO SIGNAL · NO SUNG PITCH" if analysis else "NO SIGNAL · TUNE IN A RECORDING"}</text>']
+    for y, label in labels:
+        parts.append(f'<text x="{(left + right) / 2:.1f}" y="{y}" text-anchor="middle" '
+                     f'font-family="{t.text}" font-weight="{t.text_weight}" font-size="{label_size + 2}" '
+                     f'fill="{t.ink}" paint-order="stroke" stroke="{t.glass[1]}" stroke-width="4" '
+                     f'stroke-linejoin="round">{esc(label)}</text>')
     parts.append("</svg>")
     return "".join(parts)
+
+
+def _comparison_layers(song: Song, voice: Voice | None, x: Callable[[float], float],
+                       theme: DialTheme) -> tuple[list[str], list[tuple[int, str]]]:
+    """Draw the comparison on the dial's shared pitch axis, beneath the needle."""
+    bands = []
+    labels = []
+
+    def band(kind: str, low: float, high: float, y: int, height: int, color: str) -> None:
+        start, end = x(low), x(high)
+        if low == high:
+            bands.append(f'<line class="sr-{kind}-band" x1="{start:.2f}" x2="{start:.2f}" '
+                         f'y1="{y}" y2="{y + height}" stroke="{color}" stroke-width="3"/>')
+        else:
+            bands.append(f'<rect class="sr-{kind}-band" x="{start:.2f}" y="{y}" width="{end - start:.2f}" '
+                         f'height="{height}" fill="{color}"/>')
+
+    def span(low: float, high: float) -> str:
+        return f"{low:.2f}–{high:.2f} Hz" if low != high else f"{low:.2f} Hz"
+
+    if voice:
+        band("voice", voice.low_hz, voice.high_hz, 64, 26, theme.band_glow)
+        labels.append((52, f"Voice range · {span(voice.low_hz, voice.high_hz)}"))
+    if song.low_hz is None or song.high_hz is None:
+        labels.append((124, "Song melody range unavailable."))
+    else:
+        band("song", song.low_hz, song.high_hz, 102, 26, "var(--sr-song-range)")
+        labels.append((154, f"Song melody range · {span(song.low_hz, song.high_hz)}"))
+        overlap = range_overlap(voice, song)
+        if overlap is not None:
+            band("overlap", *overlap, 84, 24, "var(--sr-overlap-range)")
+            labels.append((181, f"Overlap · {span(*overlap)}"))
+        elif voice:
+            labels.append((181, "The ranges do not overlap."))
+    return bands, labels
 
 
 @lru_cache(maxsize=None)
