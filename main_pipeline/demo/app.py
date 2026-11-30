@@ -186,3 +186,8 @@ if st.button("Analyze My Voice", type="primary"):
         finally:
             if temporary_path is not None:
                 temporary_path.unlink(missing_ok=True)
+
+with st.expander("Song link preview"):
+    st.write("**Midnight Sun** · Zara Larsson")
+    st.caption("Catalog trial. Vocal range is under review.")
+    st.link_button("Listen on YouTube", "https://www.youtube.com/watch?v=uvY8fdgezLQ")
